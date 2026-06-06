@@ -512,12 +512,17 @@
                 </li>
             `).join('');
 
+            const previousRecipient = recipientSelectEl.value;
+
             recipientSelectEl.innerHTML = arr
                 .filter(u => u !== activeUser)
                 .map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`)
                 .join('') + '<option value="All">All</option>';
 
-            if (!recipientSelectEl.value && recipientSelectEl.options.length) {
+            // Restore the previously selected recipient if still available
+            if (previousRecipient && [...recipientSelectEl.options].some(o => o.value === previousRecipient)) {
+                recipientSelectEl.value = previousRecipient;
+            } else if (!recipientSelectEl.value && recipientSelectEl.options.length) {
                 recipientSelectEl.selectedIndex = 0;
             }
         }
