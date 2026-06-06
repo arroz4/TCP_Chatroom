@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TCP Chatroom Control Center</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+        :root {
+            --bg-0: #f7f2e8;
+            --bg-1: #fffdf8;
+            --ink: #172026;
+            --muted: #5d6a72;
+            --line: #d9cbb5;
+            --accent: #d94b3d;
+            --accent-2: #177e89;
+            --ok: #2c7c59;
+            --warn: #9e6136;
+            --left-pane-width: 62%;
+            --send-button-width: 112px;
+            --composer-height: 92px;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Space Grotesk', sans-serif;
+            color: var(--ink);
+            background:
+                radial-gradient(circle at 10% 10%, #fff3dd 0%, transparent 32%),
+                radial-gradient(circle at 90% 85%, #e8f6ff 0%, transparent 30%),
+                linear-gradient(145deg, var(--bg-0), var(--bg-1));
+            min-height: 100vh;
+            padding: 1rem;
+        }
+
+        .title-bar {
+            margin-bottom: 0.85rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+            animation: dropIn 420ms ease both;
+        }
+
+        .title-bar h1 {
+            margin: 0;
+            font-size: clamp(1.1rem, 1.8vw, 1.6rem);
+            letter-spacing: 0.02em;
+        }
+
+        .title-bar .status {
+            font-size: 0.92rem;
+            color: var(--muted);
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(360px, var(--left-pane-width)) 10px minmax(280px, 1fr);
+            gap: 0.6rem;
+            min-height: calc(100vh - 4rem);
+        }
+
+        .splitter {
+            border-radius: 999px;
+            background: linear-gradient(180deg, rgba(23, 126, 137, 0.25), rgba(217, 75, 61, 0.3));
+            cursor: col-resize;
+            position: relative;
+            user-select: none;
+            touch-action: none;
+        }
+
+        .splitter::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            width: 3px;
+            height: 52px;
+            border-radius: 999px;
+            background: rgba(23, 32, 38, 0.35);
+        }
+
+        .panel {
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.7);
+            backdrop-filter: blur(4px);
+            box-shadow: 0 10px 24px rgba(15, 20, 26, 0.08);
+            overflow: hidden;
+            animation: rise 380ms ease both;
+        }
+
+        .panel header {
+            border-bottom: 1px solid var(--line);
+            padding: 0.8rem 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(255, 255, 255, 0.68);
+        }
+
+        .panel header h2 {
+            margin: 0;
+            font-size: 1rem;
+            letter-spacing: 0.02em;
+        }
+
+        .left-panel {
+            display: grid;
+            grid-template-columns: 240px 1fr;
+            min-height: 0;
+        }
+
+        .user-column {
+            border-right: 1px solid var(--line);
+            background: linear-gradient(180deg, rgba(217, 75, 61, 0.06), transparent 40%);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .connect-form {
+            display: flex;
+            gap: 0.4rem;
+            padding: 0.8rem;
+            border-bottom: 1px solid var(--line);
+        }
+
+        input, button, select {
+            font-family: inherit;
+        }
+
+        .connect-form input {
+            width: 100%;
+            min-width: 0;
+            padding: 0.55rem 0.6rem;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            outline: none;
+            background: #fff;
+        }
+
+        .connect-form button,
+        .composer button {
+            border: 0;
+            border-radius: 10px;
+            padding: 0.52rem 0.74rem;
+            cursor: pointer;
+            font-weight: 700;
+            color: #fff;
+            background: var(--accent);
+        }
+
+        .connect-form button:hover,
+        .composer button:hover {
+            filter: brightness(1.05);
+        }
+
+        .user-list {
+            list-style: none;
+            margin: 0;
+            padding: 0.4rem;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+        }
+
+        .user-item {
+            border: 1px solid transparent;
+            border-radius: 10px;
+            padding: 0.58rem 0.7rem;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.94rem;
+            transition: all 140ms ease;
+        }
+
+        .user-item:hover {
+            background: rgba(23, 126, 137, 0.1);
+            border-color: rgba(23, 126, 137, 0.3);
+        }
+
+        .user-item.active {
+            background: rgba(217, 75, 61, 0.11);
+            border-color: rgba(217, 75, 61, 0.35);
+        }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--ok);
+        }
+
+        .chat-area {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        .destination-bar {
+            border-bottom: 1px solid var(--line);
+            padding: 0.6rem 0.75rem;
+            background: rgba(255, 255, 255, 0.72);
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+
+        .destination-label {
+            font-size: 0.8rem;
+            color: var(--muted);
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .chat-stream {
+            flex: 1;
+            min-height: 120px;
+            overflow-y: auto;
+            padding: 0.8rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .chat-height-splitter {
+            height: 9px;
+            margin: 0 0.6rem;
+            border-radius: 999px;
+            background: linear-gradient(90deg, rgba(23, 126, 137, 0.28), rgba(217, 75, 61, 0.28));
+            cursor: row-resize;
+            position: relative;
+            user-select: none;
+            touch-action: none;
+        }
+
+        .chat-height-splitter::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            width: 56px;
+            height: 3px;
+            border-radius: 999px;
+            background: rgba(23, 32, 38, 0.35);
+        }
+
+        .bubble {
+            border: 1px solid var(--line);
+            border-radius: 11px;
+            padding: 0.5rem 0.65rem;
+            background: #fff;
+            max-width: 90%;
+            font-size: 0.93rem;
+            line-height: 1.28;
+            animation: fadeSlide 180ms ease both;
+        }
+
+        .bubble.mine {
+            align-self: flex-end;
+            border-color: rgba(217, 75, 61, 0.4);
+            background: rgba(217, 75, 61, 0.09);
+        }
+
+        .bubble.system {
+            border-color: rgba(23, 126, 137, 0.4);
+            background: rgba(23, 126, 137, 0.08);
+            color: #124f56;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+        }
+
+        .meta {
+            margin-top: 0.18rem;
+            font-size: 0.74rem;
+            color: var(--muted);
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .composer {
+            border-top: 1px solid var(--line);
+            padding: 0.65rem;
+            height: var(--composer-height);
+            margin-top: auto;
+            display: grid;
+            align-items: stretch;
+            grid-template-columns: minmax(180px, calc(100% - var(--send-button-width) - 8px)) 8px var(--send-button-width);
+            gap: 0.45rem;
+            background: rgba(255, 255, 255, 0.7);
+        }
+
+        .composer-splitter {
+            border-radius: 999px;
+            background: linear-gradient(180deg, rgba(23, 126, 137, 0.28), rgba(217, 75, 61, 0.3));
+            cursor: col-resize;
+            user-select: none;
+            touch-action: none;
+        }
+
+        .composer select,
+        .composer input,
+        .composer textarea {
+            padding: 0.56rem 0.62rem;
+            border-radius: 10px;
+            border: 1px solid var(--line);
+            min-width: 0;
+            background: #fff;
+        }
+
+        .composer textarea {
+            min-height: 100%;
+            height: 100%;
+            resize: none;
+        }
+
+        .composer button {
+            height: 100%;
+            min-height: 42px;
+        }
+
+        .right-panel {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        .logs {
+            margin: 0;
+            padding: 0.7rem;
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+            overflow-y: auto;
+            height: 100%;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.84rem;
+            line-height: 1.25;
+        }
+
+        .log-entry {
+            border: 1px dashed var(--line);
+            border-radius: 10px;
+            padding: 0.43rem 0.5rem;
+            background: rgba(255, 255, 255, 0.82);
+        }
+
+        .log-time {
+            color: var(--warn);
+            margin-right: 0.35rem;
+        }
+
+        .hint {
+            padding: 1.4rem;
+            color: var(--muted);
+            font-size: 0.95rem;
+        }
+
+        @keyframes rise {
+            from { transform: translateY(10px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        @keyframes dropIn {
+            from { transform: translateY(-8px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        @keyframes fadeSlide {
+            from { transform: translateX(8px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+
+        @media (max-width: 980px) {
+            .layout {
+                grid-template-columns: 1fr;
+                min-height: auto;
+            }
+
+            .splitter {
+                display: none;
+            }
+
+            .left-panel {
+                grid-template-columns: 1fr;
+                min-height: 70vh;
+            }
+
+            .user-column {
+                border-right: none;
+                border-bottom: 1px solid var(--line);
+                max-height: 260px;
+            }
+
+            .composer {
+                grid-template-columns: 1fr;
+            }
+
+            .composer-splitter,
+            .chat-height-splitter {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="title-bar">
+        <h1>TCP Chatroom Web Console</h1>
+        <div class="status" id="statusLabel">Connecting to live stream...</div>
+    </div>
+
+    <main class="layout">
+        <section class="panel left-panel">
+            <aside class="user-column">
+                <form class="connect-form" id="connectForm">
+                    <input id="usernameInput" placeholder="Add user" maxlength="30" />
+                    <button type="submit">Join</button>
+                </form>
+                <ul class="user-list" id="userList"></ul>
+            </aside>
+
+            <section class="chat-area">
+                <header>
+                    <h2 id="chatTitle">Select a user</h2>
+                    <small id="chatSubtitle" class="status"></small>
+                </header>
+                <div class="destination-bar">
+                    <label class="destination-label" for="recipientSelect">Message destination</label>
+                    <select id="recipientSelect"></select>
+                </div>
+                <div class="chat-stream" id="chatStream">
+                    <div class="hint">Click a user from the left column. Messages for that user will update live here.</div>
+                </div>
+                <div id="chatHeightSplitter" class="chat-height-splitter" aria-label="Resize chat height" role="separator"></div>
+                <form class="composer" id="messageForm">
+                    <textarea id="messageInput" rows="2" placeholder="Type message..." autocomplete="off"></textarea>
+                    <div id="composerSplitter" class="composer-splitter" aria-label="Resize send button" role="separator"></div>
+                    <button type="submit">Send</button>
+                </form>
+            </section>
+        </section>
+
+        <div id="splitter" class="splitter" aria-label="Resize panels" role="separator"></div>
+
+        <section class="panel right-panel">
+            <header>
+                <h2>Server Live Feed</h2>
+                <small class="status">updates in real-time</small>
+            </header>
+            <ul class="logs" id="logList"></ul>
+        </section>
+    </main>
+
+    <script>
+        const socket = io();
+
+        const users = new Set();
+        const perUserHistory = {};
+        let activeUser = null;
+
+        const userListEl = document.getElementById('userList');
+        const chatStreamEl = document.getElementById('chatStream');
+        const chatTitleEl = document.getElementById('chatTitle');
+        const chatSubtitleEl = document.getElementById('chatSubtitle');
+        const recipientSelectEl = document.getElementById('recipientSelect');
+        const logListEl = document.getElementById('logList');
+        const statusLabelEl = document.getElementById('statusLabel');
+        const messageInputEl = document.getElementById('messageInput');
+        const layoutEl = document.querySelector('.layout');
+        const splitterEl = document.getElementById('splitter');
+        const chatAreaEl = document.querySelector('.chat-area');
+        const chatHeaderEl = chatAreaEl.querySelector('header');
+        const destinationBarEl = chatAreaEl.querySelector('.destination-bar');
+        const messageFormEl = document.getElementById('messageForm');
+        const chatHeightSplitterEl = document.getElementById('chatHeightSplitter');
+        const composerSplitterEl = document.getElementById('composerSplitter');
+
+        function escapeHtml(text) {
+            return text
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function ensureUser(user) {
+            if (!users.has(user)) {
+                users.add(user);
+                perUserHistory[user] = perUserHistory[user] || [];
+            }
+        }
+
+        function renderUsers() {
+            const arr = Array.from(users).sort((a, b) => a.localeCompare(b));
+            userListEl.innerHTML = arr.map(user => `
+                <li class="user-item ${user === activeUser ? 'active' : ''}" data-user="${escapeHtml(user)}">
+                    <span>${escapeHtml(user)}</span>
+                    <span class="dot"></span>
+                </li>
+            `).join('');
+
+            recipientSelectEl.innerHTML = arr
+                .filter(u => u !== activeUser)
+                .map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`)
+                .join('') + '<option value="All">All</option>';
+
+            if (!recipientSelectEl.value && recipientSelectEl.options.length) {
+                recipientSelectEl.selectedIndex = 0;
+            }
+        }
+
+        function renderActiveChat() {
+            if (!activeUser) {
+                chatTitleEl.textContent = 'Select a user';
+                chatSubtitleEl.textContent = '';
+                chatStreamEl.innerHTML = '<div class="hint">Click a user from the left column. Messages for that user will update live here.</div>';
+                return;
+            }
+
+            chatTitleEl.textContent = `Live Chat: ${activeUser}`;
+            chatSubtitleEl.textContent = `${(perUserHistory[activeUser] || []).length} messages`;
+
+            const history = perUserHistory[activeUser] || [];
+            chatStreamEl.innerHTML = history.map((item) => {
+                const isMine = item.from === activeUser;
+                const isSystem = item.from === 'Server' || item.type === 'system';
+                const who = isMine ? `To ${item.to}` : `From ${item.from}`;
+                const klass = isSystem ? 'bubble system' : (isMine ? 'bubble mine' : 'bubble');
+                return `
+                    <div class="${klass}">
+                        <div>${escapeHtml(item.content)}</div>
+                        <div class="meta">${escapeHtml(who)} • ${escapeHtml(item.time)}</div>
+                    </div>
+                `;
+            }).join('');
+
+            chatStreamEl.scrollTop = chatStreamEl.scrollHeight;
+        }
+
+        function appendLog(entry) {
+            const li = document.createElement('li');
+            li.className = 'log-entry';
+            li.innerHTML = `<span class="log-time">[${escapeHtml(entry.time)}]</span>${escapeHtml(entry.message)}`;
+            logListEl.appendChild(li);
+            while (logListEl.children.length > 200) {
+                logListEl.removeChild(logListEl.firstChild);
+            }
+            logListEl.scrollTop = logListEl.scrollHeight;
+        }
+
+        async function loadUsers() {
+            const res = await fetch('/api/users');
+            const data = await res.json();
+            (data.users || []).forEach(ensureUser);
+            renderUsers();
+        }
+
+        async function loadLogs() {
+            const res = await fetch('/api/logs');
+            const data = await res.json();
+            logListEl.innerHTML = '';
+            (data.logs || []).forEach(appendLog);
+        }
+
+        async function loadHistory(user) {
+            const res = await fetch(`/api/history/${encodeURIComponent(user)}`);
+            const data = await res.json();
+            perUserHistory[user] = data.history || [];
+            renderActiveChat();
+        }
+
+        document.getElementById('connectForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const input = document.getElementById('usernameInput');
+            const username = input.value.trim();
+            if (!username) return;
+
+            const res = await fetch('/api/connect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username })
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                alert(data.error || 'Could not connect user');
+                return;
+            }
+
+            ensureUser(username);
+            renderUsers();
+            input.value = '';
+
+            if (!activeUser) {
+                activeUser = username;
+                await loadHistory(username);
+                renderUsers();
+            }
+        });
+
+        document.getElementById('messageForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!activeUser) return;
+
+            const content = messageInputEl.value.trim();
+            const recipient = recipientSelectEl.value;
+            if (!content || !recipient) return;
+
+            const res = await fetch('/api/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sender: activeUser, recipient, content })
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                alert(data.error || 'Could not send message');
+                return;
+            }
+
+            messageInputEl.value = '';
+        });
+
+        messageInputEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                document.getElementById('messageForm').requestSubmit();
+            }
+        });
+
+        userListEl.addEventListener('click', async (e) => {
+            const item = e.target.closest('.user-item');
+            if (!item) return;
+            const user = item.dataset.user;
+            activeUser = user;
+            renderUsers();
+            await loadHistory(user);
+        });
+
+        socket.on('connect', () => {
+            statusLabelEl.textContent = 'Live stream connected';
+        });
+
+        socket.on('disconnect', () => {
+            statusLabelEl.textContent = 'Disconnected from live stream';
+        });
+
+        socket.on('user_connected', ({ username }) => {
+            ensureUser(username);
+            renderUsers();
+        });
+
+        socket.on('user_disconnected', ({ username }) => {
+            users.delete(username);
+            delete perUserHistory[username];
+            if (activeUser === username) {
+                activeUser = null;
+                renderActiveChat();
+            }
+            renderUsers();
+        });
+
+        socket.on('new_message', ({ username, message }) => {
+            ensureUser(username);
+            perUserHistory[username] = perUserHistory[username] || [];
+
+            if (message.type === 'sent') {
+                perUserHistory[username].push({
+                    from: message.sender,
+                    to: message.recipient,
+                    content: message.content,
+                    time: message.time,
+                    type: 'sent'
+                });
+            } else {
+                perUserHistory[username].push({
+                    from: message.sender,
+                    to: username,
+                    content: message.content,
+                    time: message.time,
+                    type: message.type
+                });
+            }
+
+            if (activeUser === username) {
+                renderActiveChat();
+            }
+            renderUsers();
+        });
+
+        socket.on('server_log', (entry) => {
+            appendLog(entry);
+        });
+
+        let isDraggingSplitter = false;
+
+        function setLeftPaneWidthFromPointer(clientX) {
+            const bounds = layoutEl.getBoundingClientRect();
+            const offsetX = clientX - bounds.left;
+            const percent = (offsetX / bounds.width) * 100;
+            const clamped = Math.max(35, Math.min(75, percent));
+            layoutEl.style.setProperty('--left-pane-width', `${clamped}%`);
+        }
+
+        splitterEl.addEventListener('pointerdown', (e) => {
+            if (window.matchMedia('(max-width: 980px)').matches) return;
+            isDraggingSplitter = true;
+            splitterEl.setPointerCapture(e.pointerId);
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+        });
+
+        splitterEl.addEventListener('pointermove', (e) => {
+            if (!isDraggingSplitter) return;
+            setLeftPaneWidthFromPointer(e.clientX);
+        });
+
+        function stopSplitDrag() {
+            if (!isDraggingSplitter) return;
+            isDraggingSplitter = false;
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+        }
+
+        splitterEl.addEventListener('pointerup', stopSplitDrag);
+        splitterEl.addEventListener('pointercancel', stopSplitDrag);
+
+        let isDraggingChatHeight = false;
+        let isDraggingComposerSplit = false;
+
+        function setComposerHeightFromPointer(clientY) {
+            const areaRect = chatAreaEl.getBoundingClientRect();
+            const maxComposerHeight = Math.max(92, chatAreaEl.clientHeight - chatHeaderEl.offsetHeight - destinationBarEl.offsetHeight - chatHeightSplitterEl.offsetHeight - 120);
+            const desiredComposerHeight = areaRect.bottom - clientY;
+            const clamped = Math.max(92, Math.min(maxComposerHeight, desiredComposerHeight));
+
+            messageFormEl.style.setProperty('--composer-height', `${clamped}px`);
+        }
+
+        chatHeightSplitterEl.addEventListener('pointerdown', (e) => {
+            if (window.matchMedia('(max-width: 980px)').matches) return;
+            isDraggingChatHeight = true;
+            chatHeightSplitterEl.setPointerCapture(e.pointerId);
+            document.body.style.cursor = 'row-resize';
+            document.body.style.userSelect = 'none';
+        });
+
+        chatHeightSplitterEl.addEventListener('pointermove', (e) => {
+            if (!isDraggingChatHeight) return;
+            setComposerHeightFromPointer(e.clientY);
+        });
+
+        function stopChatHeightDrag() {
+            if (!isDraggingChatHeight) return;
+            isDraggingChatHeight = false;
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+        }
+
+        chatHeightSplitterEl.addEventListener('pointerup', stopChatHeightDrag);
+        chatHeightSplitterEl.addEventListener('pointercancel', stopChatHeightDrag);
+
+        function setSendButtonWidthFromPointer(clientX) {
+            const bounds = messageFormEl.getBoundingClientRect();
+            const desiredButtonWidth = bounds.right - clientX;
+            const clamped = Math.max(90, Math.min(220, desiredButtonWidth));
+            messageFormEl.style.setProperty('--send-button-width', `${clamped}px`);
+        }
+
+        composerSplitterEl.addEventListener('pointerdown', (e) => {
+            if (window.matchMedia('(max-width: 980px)').matches) return;
+            isDraggingComposerSplit = true;
+            composerSplitterEl.setPointerCapture(e.pointerId);
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+        });
+
+        composerSplitterEl.addEventListener('pointermove', (e) => {
+            if (!isDraggingComposerSplit) return;
+            setSendButtonWidthFromPointer(e.clientX);
+        });
+
+        function stopComposerSplitDrag() {
+            if (!isDraggingComposerSplit) return;
+            isDraggingComposerSplit = false;
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+        }
+
+        composerSplitterEl.addEventListener('pointerup', stopComposerSplitDrag);
+        composerSplitterEl.addEventListener('pointercancel', stopComposerSplitDrag);
+
+        async function init() {
+            await Promise.all([loadUsers(), loadLogs()]);
+            renderUsers();
+            renderActiveChat();
+        }
+
+        init();
+    </script>
+</body>
+</html>
